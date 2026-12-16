@@ -56,18 +56,22 @@ def matches_keywords(text: str) -> list[str]:
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def parse_datetime(date_input: str | datetime | None) -> datetime | None:
-    """Parse an RFC2822/ISO date string or datetime into a UTC-aware datetime."""
+def parse_datetime(date_input: str | int | float | datetime | None) -> datetime | None:
+    """Parse a Unix timestamp, RFC2822/ISO string, or datetime into a UTC-aware datetime."""
     if not date_input:
         return None
     if isinstance(date_input, datetime):
         dt = date_input
+    elif isinstance(date_input, (int, float)):
+        ts = date_input / 1000.0 if date_input > 1e11 else float(date_input)
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
     else:
+        text = str(date_input).strip()
         try:
-            dt = parsedate_to_datetime(date_input)
+            dt = parsedate_to_datetime(text)
         except (TypeError, ValueError):
             try:
-                dt = datetime.fromisoformat(date_input.replace("Z", "+00:00"))
+                dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
             except ValueError:
                 return None
     if dt.tzinfo is None:
