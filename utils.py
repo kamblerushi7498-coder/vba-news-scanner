@@ -83,6 +83,14 @@ def format_ist_datetime(date_input: str | datetime | None) -> str:
     return dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
+def is_today_ist(date_input: str | datetime | None) -> bool:
+    """Return True if date_input falls on today's date in IST (or if no date is provided)."""
+    dt = parse_datetime(date_input)
+    if dt is None:
+        return True
+    return dt.astimezone(IST).date() == datetime.now(IST).date()
+
+
 def is_recent(published_str: str | None, hours: int = 24) -> bool:
     """Check if an RFC2822/ISO date string is within the last `hours`."""
     dt = parse_datetime(published_str)

@@ -12,8 +12,9 @@ from config import (
     YOUTUBE_CHANNELS,
 )
 from utils import (
+    IST,
     format_ist_datetime,
-    is_recent,
+    is_today_ist,
     load_seen,
     matches_keywords,
     save_seen,
@@ -55,7 +56,7 @@ def process_rss_feed(
 
         if not link or link in seen_items:
             continue
-        if not is_recent(published, hours=LOOKBACK_HOURS_RSS):
+        if not is_today_ist(published):
             continue
 
         combined_text = f"{title} {summary}"
@@ -91,9 +92,8 @@ def scan_youtube_api(seen_items: dict) -> int:
         "Sujat Ambedkar OR Anjali Ambedkar",
         "प्रकाश आंबेडकर OR वंचित बहुजन आघाडी",
     ]
-    published_after = (
-        datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS_RSS)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today_ist_start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    published_after = today_ist_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     sent_count = 0
     now_ts = int(time.time())
@@ -127,7 +127,10 @@ def scan_youtube_api(seen_items: dict) -> int:
                 snippet = item.get("snippet", {})
                 title = snippet.get("title", "")
                 channel = snippet.get("channelTitle", "")
-                posted_time = format_ist_datetime(snippet.get("publishedAt"))
+                raw_pub = snippet.get("publishedAt")
+                if not is_today_ist(raw_pub):
+                    continue
+                posted_time = format_ist_datetime(raw_pub)
                 matched = matches_keywords(f"{title} {snippet.get('description', '')}")
                 if not matched:
                     continue
@@ -170,15 +173,21 @@ def scan_apify_tasks(seen_items: dict) -> int:
                 text = item.get("text") or item.get("caption") or item.get("fullText") or ""
                 if not link or link in seen_items:
                     continue
+                raw_date = (
+                    item.get("timestamp")
+                    or item.get("createdAt")
+                    or item.get("publishedAt")
+                    or item.get("time")
+                )
+                if not is_today_ist(raw_date):
+                    continue
                 matched = matches_keywords(text)
                 if not matched:
                     continue
 
                 preview = text.strip().replace("\n", " ")[:180]
                 domain = urlparse(link).netloc.lower().removeprefix("www.")
-                posted_time = format_ist_datetime(
-                    item.get("timestamp") or item.get("createdAt") or item.get("publishedAt")
-                )
+                posted_time = format_ist_datetime(raw_date)
                 msg = (
                     f"📱 Social Media — {domain or 'Post'}\n"
                     f"📌 {preview}...\n"

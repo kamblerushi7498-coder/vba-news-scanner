@@ -14,6 +14,7 @@ from telethon.sessions import StringSession
 from config import LOOKBACK_HOURS_EPAPER, TG_SOURCE_CHANNELS
 from utils import (
     format_ist_datetime,
+    is_today_ist,
     load_seen,
     matches_keywords,
     save_seen,
@@ -103,7 +104,7 @@ async def run_epaper_scan() -> None:
             print(f"[INFO] Scanning Telegram channel: @{channel}")
             try:
                 async for message in client.iter_messages(channel, limit=30):
-                    if message.date < cutoff:
+                    if message.date < cutoff or not is_today_ist(message.date):
                         break
 
                     posted_time = format_ist_datetime(message.date)
