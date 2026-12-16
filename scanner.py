@@ -1,0 +1,210 @@
+import os
+import time
+from datetime import datetime, timedelta, timezone
+import feedparser
+import requests
+
+from config import (
+    EXTRA_RSS_FEEDS,
+    GOOGLE_NEWS_RSS,
+    LOOKBACK_HOURS_RSS,
+    YOUTUBE_CHANNELS,
+)
+from utils import (
+    is_recent,
+    load_seen,
+    matches_keywords,
+    save_seen,
+    send_telegram_message,
+)
+
+
+def process_rss_feed(
+    feed_url: str,
+    source_label: str,
+    seen_items: dict,
+    require_keyword_match: bool = True,
+) -> int:
+    """Fetch an RSS feed and send matching new items to Telegram."""
+    sent_count = 0
+    try:
+        feed = feedparser.parse(feed_url)
+    except Exception as exc:
+        print(f"[WARN] Failed to parse {source_label}: {exc}")
+        return 0
+
+    now_ts = int(time.time())
+    for entry in feed.entries[:25]:
+        link = entry.get("link", "").strip()
+        title = entry.get("title", "").strip()
+        summary = entry.get("summary", "") or entry.get("description", "")
+        published = entry.get("published") or entry.get("updated")
+
+        if not link or link in seen_items:
+            continue
+        if not is_recent(published, hours=LOOKBACK_HOURS_RSS):
+            continue
+
+        combined_text = f"{title} {summary}"
+        matched = matches_keywords(combined_text)
+        if require_keyword_match and not matched:
+            continue
+
+        tag_line = ", ".join(dict.fromkeys(matched[:3])) if matched else "VBA / News"
+        msg = (
+            f"{source_label}\n"
+            f"📌 {title}\n"
+            f"🏷️ {tag_line}\n"
+            f"🔗 {link}"
+        )
+        if send_telegram_message(msg):
+            seen_items[link] = now_ts
+            sent_count += 1
+
+    return sent_count
+
+
+def scan_youtube_api(seen_items: dict) -> int:
+    """Optional: Search YouTube via YouTube Data API v3 if YOUTUBE_API_KEY is set."""
+    api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
+    if not api_key:
+        return 0
+
+    queries = [
+        "Prakash Ambedkar OR Vanchit Bahujan Aghadi",
+        "Sujat Ambedkar OR Anjali Ambedkar",
+        "प्रकाश आंबेडकर OR वंचित बहुजन आघाडी",
+    ]
+    published_after = (
+        datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS_RSS)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    sent_count = 0
+    now_ts = int(time.time())
+
+    for q in queries:
+        try:
+            resp = requests.get(
+                "https://www.googleapis.com/youtube/v3/search",
+                params={
+                    "part": "snippet",
+                    "q": q,
+                    "type": "video",
+                    "order": "date",
+                    "publishedAfter": published_after,
+                    "maxResults": 10,
+                    "key": api_key,
+                },
+                timeout=20,
+            )
+            if not resp.ok:
+                print(f"[WARN] YouTube API error: {resp.text[:200]}")
+                continue
+
+            for item in resp.json().get("items", []):
+                vid = item.get("id", {}).get("videoId")
+                if not vid:
+                    continue
+                link = f"https://www.youtube.com/watch?v={vid}"
+                if link in seen_items:
+                    continue
+                snippet = item.get("snippet", {})
+                title = snippet.get("title", "")
+                channel = snippet.get("channelTitle", "")
+                matched = matches_keywords(f"{title} {snippet.get('description', '')}")
+                if not matched:
+                    continue
+
+                msg = (
+                    f"📺 YouTube ({channel})\n"
+                    f"📌 {title}\n"
+                    f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}\n"
+                    f"🔗 {link}"
+                )
+                if send_telegram_message(msg):
+                    seen_items[link] = now_ts
+                    sent_count += 1
+        except Exception as exc:
+            print(f"[WARN] YouTube API exception: {exc}")
+
+    return sent_count
+
+
+def scan_apify_tasks(seen_items: dict) -> int:
+    """Optional: Fetch latest items from Apify tasks (X, Facebook, Instagram)."""
+    token = os.getenv("APIFY_TOKEN", "").strip()
+    task_ids = [t.strip() for t in os.getenv("APIFY_TASK_IDS", "").split(",") if t.strip()]
+    if not token or not task_ids:
+        return 0
+
+    sent_count = 0
+    now_ts = int(time.time())
+
+    for task_id in task_ids:
+        try:
+            url = f"https://api.apify.com/v2/actor-tasks/{task_id}/runs/last/dataset/items"
+            resp = requests.get(url, params={"token": token, "limit": 25}, timeout=25)
+            if not resp.ok:
+                print(f"[WARN] Apify task {task_id} fetch failed: {resp.status_code}")
+                continue
+            for item in resp.json():
+                link = item.get("url") or item.get("postUrl") or item.get("link")
+                text = item.get("text") or item.get("caption") or item.get("fullText") or ""
+                if not link or link in seen_items:
+                    continue
+                matched = matches_keywords(text)
+                if not matched:
+                    continue
+
+                preview = text.strip().replace("\n", " ")[:180]
+                msg = (
+                    f"📱 Social Media\n"
+                    f"📌 {preview}...\n"
+                    f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}\n"
+                    f"🔗 {link}"
+                )
+                if send_telegram_message(msg):
+                    seen_items[link] = now_ts
+                    sent_count += 1
+        except Exception as exc:
+            print(f"[WARN] Apify exception for {task_id}: {exc}")
+
+    return sent_count
+
+
+def main() -> None:
+    seen_data = load_seen()
+    seen_items = seen_data["items"]
+    total_sent = 0
+
+    # 1. Google News RSS
+    for feed_url in GOOGLE_NEWS_RSS:
+        total_sent += process_rss_feed(
+            feed_url, "📰 News Article", seen_items, require_keyword_match=False
+        )
+
+    # 2. Extra RSS (Google Alerts + RSS.app for X/FB/Insta)
+    for feed_url in EXTRA_RSS_FEEDS:
+        total_sent += process_rss_feed(
+            feed_url, "🌐 Web / Social Update", seen_items, require_keyword_match=True
+        )
+
+    # 3. YouTube Channel RSS Feeds
+    for channel_name, channel_id in YOUTUBE_CHANNELS:
+        yt_rss = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
+        total_sent += process_rss_feed(
+            yt_rss, f"📺 YouTube ({channel_name})", seen_items, require_keyword_match=True
+        )
+
+    # 4. Optional YouTube API Search
+    total_sent += scan_youtube_api(seen_items)
+
+    # 5. Optional Apify Social Scraper Tasks
+    total_sent += scan_apify_tasks(seen_items)
+
+    save_seen(seen_data)
+    print(f"[DONE] Sent {total_sent} new updates.")
+
+
+if __name__ == "__main__":
+    main()
