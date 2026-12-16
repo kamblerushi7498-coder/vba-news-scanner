@@ -13,6 +13,7 @@ from telethon.sessions import StringSession
 
 from config import LOOKBACK_HOURS_EPAPER, TG_SOURCE_CHANNELS
 from utils import (
+    format_ist_datetime,
     load_seen,
     matches_keywords,
     save_seen,
@@ -25,7 +26,14 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 
 
-def scan_pdf_bytes(pdf_path: str, file_name: str, channel: str, msg_id: int, seen_items: dict) -> int:
+def scan_pdf_bytes(
+    pdf_path: str,
+    file_name: str,
+    channel: str,
+    msg_id: int,
+    posted_time: str,
+    seen_items: dict,
+) -> int:
     """Scan each page of a PDF using text extraction, falling back to Marathi OCR."""
     sent_count = 0
     now_ts = int(time.time())
@@ -60,8 +68,9 @@ def scan_pdf_bytes(pdf_path: str, file_name: str, channel: str, msg_id: int, see
             pix = page.get_pixmap(dpi=150)
             img_bytes = pix.tobytes("png")
             caption = (
-                f"📰 e-Paper Match ({channel})\n"
+                f"📰 e-Paper Match (@{channel})\n"
                 f"📄 {file_name} | पान क्र. {page_num}\n"
+                f"🕒 वेळ: {posted_time}\n"
                 f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}"
             )
             if send_telegram_photo(img_bytes, caption):
@@ -97,6 +106,8 @@ async def run_epaper_scan() -> None:
                     if message.date < cutoff:
                         break
 
+                    posted_time = format_ist_datetime(message.date)
+
                     # 1. Check text message in channel
                     if message.text:
                         msg_key = f"tg:{channel}:{message.id}"
@@ -108,6 +119,7 @@ async def run_epaper_scan() -> None:
                                 out = (
                                     f"📣 Telegram Channel (@{channel})\n"
                                     f"📌 {preview}\n"
+                                    f"🕒 वेळ: {posted_time}\n"
                                     f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}\n"
                                     f"🔗 {link}"
                                 )
@@ -127,7 +139,7 @@ async def run_epaper_scan() -> None:
                                 pdf_path = os.path.join(tmpdir, fname)
                                 await message.download_media(file=pdf_path)
                                 total_sent += scan_pdf_bytes(
-                                    pdf_path, fname, channel, message.id, seen_items
+                                    pdf_path, fname, channel, message.id, posted_time, seen_items
                                 )
             except Exception as exc:
                 print(f"[WARN] Error scanning @{channel}: {exc}")

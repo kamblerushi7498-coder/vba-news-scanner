@@ -53,19 +53,41 @@ def matches_keywords(text: str) -> list[str]:
     return matched
 
 
-def is_recent(published_str: str | None, hours: int = 24) -> bool:
-    """Check if an RFC2822/ISO date string is within the last `hours`."""
-    if not published_str:
-        return True
-    try:
-        dt = parsedate_to_datetime(published_str)
-    except (TypeError, ValueError):
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def parse_datetime(date_input: str | datetime | None) -> datetime | None:
+    """Parse an RFC2822/ISO date string or datetime into a UTC-aware datetime."""
+    if not date_input:
+        return None
+    if isinstance(date_input, datetime):
+        dt = date_input
+    else:
         try:
-            dt = datetime.fromisoformat(published_str.replace("Z", "+00:00"))
-        except ValueError:
-            return True
+            dt = parsedate_to_datetime(date_input)
+        except (TypeError, ValueError):
+            try:
+                dt = datetime.fromisoformat(date_input.replace("Z", "+00:00"))
+            except ValueError:
+                return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def format_ist_datetime(date_input: str | datetime | None) -> str:
+    """Format a date string or datetime into readable IST date & time."""
+    dt = parse_datetime(date_input)
+    if dt is None:
+        return "वेळ उपलब्ध नाही"
+    return dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
+
+
+def is_recent(published_str: str | None, hours: int = 24) -> bool:
+    """Check if an RFC2822/ISO date string is within the last `hours`."""
+    dt = parse_datetime(published_str)
+    if dt is None:
+        return True
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     return dt >= cutoff
 

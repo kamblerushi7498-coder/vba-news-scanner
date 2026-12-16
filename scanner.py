@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 import feedparser
 import requests
 
@@ -11,12 +12,24 @@ from config import (
     YOUTUBE_CHANNELS,
 )
 from utils import (
+    format_ist_datetime,
     is_recent,
     load_seen,
     matches_keywords,
     save_seen,
     send_telegram_message,
 )
+
+
+def extract_source_name(entry: dict, link: str, default_label: str) -> str:
+    """Extract publisher/platform name from RSS entry or link domain."""
+    source_obj = entry.get("source")
+    if isinstance(source_obj, dict) and source_obj.get("title"):
+        return f"{default_label} — {source_obj['title']}"
+    domain = urlparse(link).netloc.lower().removeprefix("www.")
+    if domain and "news.google.com" not in domain and "youtube.com" not in domain:
+        return f"{default_label} — {domain}"
+    return default_label
 
 
 def process_rss_feed(
@@ -50,10 +63,13 @@ def process_rss_feed(
         if require_keyword_match and not matched:
             continue
 
+        source_display = extract_source_name(entry, link, source_label)
+        posted_time = format_ist_datetime(published)
         tag_line = ", ".join(dict.fromkeys(matched[:3])) if matched else "VBA / News"
         msg = (
-            f"{source_label}\n"
+            f"{source_display}\n"
             f"📌 {title}\n"
+            f"🕒 वेळ: {posted_time}\n"
             f"🏷️ {tag_line}\n"
             f"🔗 {link}"
         )
@@ -111,6 +127,7 @@ def scan_youtube_api(seen_items: dict) -> int:
                 snippet = item.get("snippet", {})
                 title = snippet.get("title", "")
                 channel = snippet.get("channelTitle", "")
+                posted_time = format_ist_datetime(snippet.get("publishedAt"))
                 matched = matches_keywords(f"{title} {snippet.get('description', '')}")
                 if not matched:
                     continue
@@ -118,6 +135,7 @@ def scan_youtube_api(seen_items: dict) -> int:
                 msg = (
                     f"📺 YouTube ({channel})\n"
                     f"📌 {title}\n"
+                    f"🕒 वेळ: {posted_time}\n"
                     f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}\n"
                     f"🔗 {link}"
                 )
@@ -157,9 +175,14 @@ def scan_apify_tasks(seen_items: dict) -> int:
                     continue
 
                 preview = text.strip().replace("\n", " ")[:180]
+                domain = urlparse(link).netloc.lower().removeprefix("www.")
+                posted_time = format_ist_datetime(
+                    item.get("timestamp") or item.get("createdAt") or item.get("publishedAt")
+                )
                 msg = (
-                    f"📱 Social Media\n"
+                    f"📱 Social Media — {domain or 'Post'}\n"
                     f"📌 {preview}...\n"
+                    f"🕒 वेळ: {posted_time}\n"
                     f"🏷️ {', '.join(dict.fromkeys(matched[:3]))}\n"
                     f"🔗 {link}"
                 )
