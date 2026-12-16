@@ -1,0 +1,48 @@
+name: e-Paper PDF & Telegram Channels OCR Scanner
+
+on:
+  schedule:
+    - cron: "0 1,2,3,4,5 * * *"
+    - cron: "0 7,9,11,13,15,17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scan-epapers:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Tesseract OCR (Marathi + English)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-mar
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run e-Paper & Telegram Channel Scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
+          TG_SOURCE_CHANNELS: ${{ secrets.TG_SOURCE_CHANNELS }}
+        run: python epaper_scanner.py
+
+      - name: Save seen links (prevent duplicates)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add seen.json
+          git diff --staged --quiet || (git commit -m "chore: update seen.json from epaper scan" && git push)
